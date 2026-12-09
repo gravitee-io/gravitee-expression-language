@@ -25,6 +25,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -58,15 +59,20 @@ public class SecuredResolver {
     public static final String WHITELIST_METHOD_PREFIX = "method ";
     public static final String WHITELIST_CLASS_PREFIX = "class ";
     static final String WHITELIST_CONSTRUCTOR_PREFIX = "new ";
+    static final String WHITELIST_TYPE_PREFIX = "type ";
 
     private static SecuredResolver instance;
-    private static final Map<Class<?>, Method[]> methodsByType = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Method[]> methodsByTypeAndSuperTypes = new ConcurrentHashMap<>();
-    private static final Set<Constructor<?>> allConstructors = ConcurrentHashMap.newKeySet();
+
+    // Replaced as a whole on each initialization: an evaluation reads either the previous or the new whitelist, never a partial one.
+    private static volatile Whitelist whitelist = Whitelist.of(List.of(), List.of(), List.of());
 
     /**
      * Initialize the method resolver loading all whitelisted methods from environment configuration and / or built-in whitelist.
      * Once initialized, instance of {@link SecuredResolver} can be retrieved using {@link SecuredResolver#instance}.
+     * <p/>
+     * Each call replaces the previous whitelist as a whole, evaluations running meanwhile keep using the previous one. Properties already
+     * read stay cached by the property accessor shared by all evaluations, and serve any later expression: initialize the whitelist before
+     * the first evaluation, a later call does not revoke them.
      *
      * @param environment an optional environment, if <code>null</code>, only built-in whitelist will be initialized.
      */
@@ -88,32 +94,38 @@ public class SecuredResolver {
     private SecuredResolver() {}
 
     protected Method[] getMethods(Class<?> type) {
-        if (methodsByTypeAndSuperTypes.containsKey(type)) {
-            return methodsByTypeAndSuperTypes.get(type);
-        }
-
-        Method[] methods = methodsByType.getOrDefault(type, EMPTY);
-
-        if (type.getSuperclass() != null) {
-            methods = Stream.concat(Arrays.stream(methods), Arrays.stream(getMethods(type.getSuperclass()))).toArray(Method[]::new);
-        }
-
-        for (Class<?> anInterface : type.getInterfaces()) {
-            methods = Stream.concat(Arrays.stream(methods), Arrays.stream(getMethods(anInterface))).toArray(Method[]::new);
-        }
-
-        methodsByTypeAndSuperTypes.put(type, methods);
-
-        return methods;
+        return whitelist.getMethods(type);
     }
 
     protected boolean isConstructorAllowed(Constructor<?> constructor) {
-        return allConstructors.contains(constructor);
+        return whitelist.constructors().contains(constructor);
+    }
+
+    protected boolean isMethodAllowed(Method method) {
+        return whitelist.methods().contains(method);
+    }
+
+    /**
+     * A type is allowed when it is a primitive, a boxed primitive, {@link String}, when it is declared by a {@code type} entry, or
+     * when it declares a whitelisted method or constructor.
+     */
+    protected boolean isTypeAllowed(Class<?> type) {
+        return ClassUtils.isPrimitiveOrWrapper(type) || type == String.class || whitelist.types().contains(type);
+    }
+
+    /**
+     * A value type is a primitive, a boxed primitive, {@link String}, or a type declared by a {@code type} or {@code class} entry. Unlike
+     * {@link #isTypeAllowed(Class)}, declaring a whitelisted method is not enough: {@code Object} or {@code Map} are referenceable through
+     * their whitelisted methods, yet a static field of such a type may hold anything.
+     */
+    protected boolean isValueTypeAllowed(Class<?> type) {
+        return ClassUtils.isPrimitiveOrWrapper(type) || type == String.class || whitelist.declaredTypes().contains(type);
     }
 
     private static void loadWhitelistMethods(Environment environment) {
         List<Method> methods = new ArrayList<>();
         List<Constructor<?>> constructors = new ArrayList<>();
+        List<Class<?>> declaredTypes = new ArrayList<>();
         boolean loadBuiltInWhitelist = true;
 
         // Load whitelist from configuration.
@@ -126,7 +138,7 @@ public class SecuredResolver {
                 .values();
 
             for (Object declaration : configWhitelist) {
-                parseDeclaration(String.valueOf(declaration), methods, constructors);
+                parseDeclaration(String.valueOf(declaration), methods, constructors, declaredTypes);
             }
         }
 
@@ -139,36 +151,99 @@ public class SecuredResolver {
 
             try {
                 while ((declaration = reader.readLine()) != null) {
-                    parseDeclaration(declaration, methods, constructors);
+                    parseDeclaration(declaration, methods, constructors, declaredTypes);
                 }
             } catch (IOException ioe) {
                 logger.error("Unable to read EL built-in whitelist", ioe);
             }
         }
 
-        methodsByType.clear();
-        methodsByType.putAll(
-            methods
+        whitelist = Whitelist.of(methods, constructors, declaredTypes);
+    }
+
+    /**
+     * Immutable whitelist; only the cache of the methods allowed on a type and its super types fills up as types are resolved.
+     *
+     * @param methods all the whitelisted methods
+     * @param methodsByType the whitelisted methods grouped by declaring type
+     * @param constructors all the whitelisted constructors
+     * @param types the types that can be referenced: declared by a {@code type} or {@code class} entry, or declaring a whitelisted member
+     * @param declaredTypes the types declared by a {@code type} or {@code class} entry
+     * @param methodsByTypeAndSuperTypes the whitelisted methods of a type and its super types, computed on demand
+     */
+    private record Whitelist(
+        Set<Method> methods,
+        Map<Class<?>, Method[]> methodsByType,
+        Set<Constructor<?>> constructors,
+        Set<Class<?>> types,
+        Set<Class<?>> declaredTypes,
+        Map<Class<?>, Method[]> methodsByTypeAndSuperTypes
+    ) {
+        static Whitelist of(List<Method> methods, List<Constructor<?>> constructors, List<Class<?>> declaredTypes) {
+            Map<Class<?>, Method[]> methodsByType = methods
                 .stream()
                 .collect(Collectors.groupingBy(Method::getDeclaringClass))
                 .entrySet()
                 .stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().toArray(EMPTY)))
-        );
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().toArray(EMPTY)));
+            Set<Class<?>> types = Stream
+                .of(
+                    declaredTypes.stream(),
+                    methodsByType.keySet().stream(),
+                    constructors.stream().<Class<?>>map(Constructor::getDeclaringClass)
+                )
+                .flatMap(Function.identity())
+                .collect(Collectors.toUnmodifiableSet());
+            return new Whitelist(
+                Set.copyOf(methods),
+                methodsByType,
+                Set.copyOf(constructors),
+                types,
+                Set.copyOf(declaredTypes),
+                new ConcurrentHashMap<>()
+            );
+        }
 
-        methodsByTypeAndSuperTypes.clear();
-        allConstructors.addAll(constructors);
+        Method[] getMethods(Class<?> type) {
+            Method[] cached = methodsByTypeAndSuperTypes.get(type);
+            if (cached != null) {
+                return cached;
+            }
+
+            Method[] methods = methodsByType.getOrDefault(type, EMPTY);
+
+            if (type.getSuperclass() != null) {
+                methods = Stream.concat(Arrays.stream(methods), Arrays.stream(getMethods(type.getSuperclass()))).toArray(Method[]::new);
+            }
+
+            for (Class<?> anInterface : type.getInterfaces()) {
+                methods = Stream.concat(Arrays.stream(methods), Arrays.stream(getMethods(anInterface))).toArray(Method[]::new);
+            }
+
+            methodsByTypeAndSuperTypes.put(type, methods);
+
+            return methods;
+        }
     }
 
-    private static void parseDeclaration(String declaration, List<Method> methods, List<Constructor<?>> constructors) {
+    private static void parseDeclaration(
+        String declaration,
+        List<Method> methods,
+        List<Constructor<?>> constructors,
+        List<Class<?>> declaredTypes
+    ) {
         try {
-            if (declaration.startsWith(WHITELIST_METHOD_PREFIX)) {
+            if (declaration.startsWith(WHITELIST_TYPE_PREFIX)) {
+                String typeName = declaration.substring(WHITELIST_TYPE_PREFIX.length()).trim();
+                declaredTypes.add(ClassUtils.forName(typeName, SecuredResolver.class.getClassLoader()));
+            } else if (declaration.startsWith(WHITELIST_METHOD_PREFIX)) {
                 methods.add(parseMethod(declaration));
             } else if (declaration.startsWith(WHITELIST_CONSTRUCTOR_PREFIX)) {
                 constructors.add(parseConstructor(declaration));
             } else if (declaration.startsWith(WHITELIST_CLASS_PREFIX)) {
                 methods.addAll(parseAllMethods(declaration));
                 constructors.addAll(parseAllConstructors(declaration));
+                declaredTypes.add(ClassUtils.forName(declaration.split(" ")[1], SecuredResolver.class.getClassLoader()));
             }
         } catch (Exception e) {
             logger.warn("The EL whitelisted declaration [{}] cannot be loaded. Message is [{}]", declaration, e.toString());

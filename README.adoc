@@ -130,6 +130,15 @@ The sandbox provides the following configuration options:
 * `el.whitelist.list`: Specifies additional methods, constructors, fields, or annotations to allow.
 ** Prefix with `method` to allow a specific method (full signature required).
 ** Prefix with `class` to allow an entire class (all methods, constructors, and fields will be accessible).
+** Prefix with `type` to allow references to a type (`T(Type)`, `instanceof`, static fields) without allowing any of its methods or constructors.
+
+A type can be referenced (`T(Type)`, `instanceof T(Type)`, `new Type[]{...}`) only when it is a primitive, a boxed primitive, `String`, when it is declared by a `type` entry, or when it declares a whitelisted method or constructor (a `class` entry whitelists both). Any other type is reported as not found. The built-in whitelist declares common types this way, such as `Number`, `CharSequence`, `Locale`, `StandardCharsets`, `TimeUnit` and the `java.util` collections.
+
+Members are subject to the whitelist whatever the syntax:
+
+* a static method read as a property (`T(Type).value` for `getValue()`) must be whitelisted;
+* a static field is readable only when its declaring type can be referenced and its own type is a primitive, a boxed primitive, `String`, or a type declared by a `type` or `class` entry. Declaring a whitelisted method is not enough: a field typed `Object` or `Map` is not readable;
+* on an instance, the `getX()` and `isX()` getters stay readable as `x`, while a method read by its plain name (`list.iterator` for `iterator()`) must be a record component accessor or a whitelisted method.
 
 ==== Example Configuration
 
@@ -141,6 +150,20 @@ el:
     list:
       - method java.time.format.DateTimeFormatter ofLocalizedDate java.time.format.FormatStyle
       - class java.time.format.DateTimeFormatter
+      - type java.time.format.FormatStyle
 ----
 
 WARNING: Be cautious when allowing entire classes or methods. Some classes may expose unintended methods, creating security risks.
+
+=== Type Conversions
+
+Arguments and results are converted only through value conversions:
+
+* Spring's standard conversions between strings, numbers, booleans, characters, enums, collections, maps, arrays and `Optional`, and from a string to `UUID`, `Locale`, `Charset`, `Currency`, `TimeZone`, `Pattern` and `Properties`;
+* a string to a `ZoneId` or a `ZoneOffset`, a `TimeZone` to a `ZoneId`;
+* a `Date` to an `Instant` and back, a `GregorianCalendar` to a `ZonedDateTime`;
+* a `java.time` value to `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `OffsetDateTime`, `OffsetTime` or `ZonedDateTime`, when it holds the needed fields: a `ZonedDateTime` converts to a `LocalDate`, while an `Instant`, which has no time zone, does not.
+
+Any object can be rendered as a string: an enum renders as its name, an array lists its elements, an object without its own `toString()` renders as its class name and identity hash. Other types are not built implicitly from a string: create them with a whitelisted method or constructor.
+
+NOTE: A conversion to a concrete collection or map type, such as `TreeMap`, builds an empty instance with its no-argument constructor before filling it, even when that type is declared by a `type` entry only.
