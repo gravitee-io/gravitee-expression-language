@@ -35,14 +35,11 @@ public class SecuredContructorResolver extends ReflectiveConstructorResolver {
     @Override
     public ConstructorExecutor resolve(EvaluationContext context, String typeName, List<TypeDescriptor> argumentTypes)
         throws AccessException {
-        ReflectiveConstructorExecutor reflectiveConstructorExecutor = (ReflectiveConstructorExecutor) super.resolve(
-            context,
-            typeName,
-            argumentTypes
-        );
-
-        if (securedResolver.isConstructorAllowed(reflectiveConstructorExecutor.getConstructor())) {
-            return reflectiveConstructorExecutor;
+        if (
+            super.resolve(context, typeName, argumentTypes) instanceof ReflectiveConstructorExecutor executor &&
+            securedResolver.isConstructorAllowed(executor.getConstructor())
+        ) {
+            return executor;
         }
         throw new AccessException("Failed to resolve constructor");
     }
