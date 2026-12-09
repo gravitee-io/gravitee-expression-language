@@ -15,9 +15,12 @@
  */
 package io.gravitee.el.spel.context;
 
+import static io.gravitee.el.spel.context.SandboxFixtures.FIXTURES;
 import static io.gravitee.el.spel.context.SecuredMethodResolver.EL_WHITELIST_LIST_KEY;
 import static io.gravitee.el.spel.context.SecuredMethodResolver.EL_WHITELIST_MODE_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
@@ -36,6 +39,9 @@ import io.gravitee.gateway.api.http.HttpHeaders;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.observers.TestObserver;
 import io.vertx.core.Vertx;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -716,7 +722,7 @@ class SpelTemplateEngineTest {
     @Test
     void should_not_allow_method_when_built_in_whitelist_not_loaded() {
         ConfigurableEnvironment environment = new MockEnvironment()
-            .withProperty(EL_WHITELIST_MODE_KEY, "replace") // The configured whitelist replaces the built-in (doesn't contains Math.abs(int) method).
+            .withProperty(EL_WHITELIST_MODE_KEY, "replace") // The configured whitelist replaces the built-in (doesn't contain System.currentTimeMillis()).
             .withProperty(EL_WHITELIST_LIST_KEY + "[0]", "method java.lang.System getenv");
 
         reinitSecuredResolver(environment);
@@ -724,7 +730,8 @@ class SpelTemplateEngineTest {
         final TemplateEngine engine = TemplateEngine.templateEngine();
         engine.getTemplateContext().setVariable("request", new EvaluableRequest(request));
 
-        final TestObserver<Object> obs = engine.eval("{T(java.lang.Math).abs(30)}", Object.class).test();
+        // System stays resolvable through its whitelisted getenv method: the call itself is refused.
+        final TestObserver<Object> obs = engine.eval("{T(java.lang.System).currentTimeMillis()}", Object.class).test();
         obs.assertError(ExpressionEvaluationException.class);
     }
 
@@ -753,6 +760,199 @@ class SpelTemplateEngineTest {
         obs.assertError(ExpressionEvaluationException.class);
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "{T(" + FIXTURES + "StaticMembers).secret}",
+            "{T(" + FIXTURES + "StaticMembers).values['key']}",
+            "{T(" + FIXTURES + "StaticMembers).holder}",
+            "{T(" + FIXTURES + "StaticMembers).HOLDER}",
+            "{T(java.lang.System).getenv}",
+            "{T(java.lang.System).getenv['PATH']}",
+            "{T(java.lang.Runtime).runtime}",
+            "{({1,2,3}).iterator}",
+        }
+    )
+    void should_not_call_non_whitelisted_zero_arg_method_through_property_syntax(String expression) {
+        reinitSecuredResolver(
+            new MockEnvironment()
+                .withProperty(EL_WHITELIST_MODE_KEY, "append")
+                .withProperty(EL_WHITELIST_LIST_KEY + "[0]", SandboxFixtures.STATIC_MEMBERS_WHITELIST_ENTRY)
+        );
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Object> obs = engine.eval(expression, Object.class).test();
+        obs.assertError(ExpressionEvaluationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "{T(" + FIXTURES + "Unlisted)}", "{(new " + FIXTURES + "Unlisted[2])}", "{(#request instanceof T(" + FIXTURES + "Unlisted))}",
+        }
+    )
+    void should_not_resolve_non_whitelisted_types(String expression) {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Object> obs = engine.eval(expression, Object.class).test();
+        obs.assertError(ExpressionEvaluationException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = {
+            "{T(java.lang.Math)}                   | java.lang.Math",
+            "{T(String)}                           | java.lang.String",
+            "{T(int)}                              | int",
+            "{T(java.lang.Boolean)}                | java.lang.Boolean",
+            "{T(java.util.Base64)}                 | java.util.Base64",
+            "{T(java.time.format.DateTimeFormatter)} | java.time.format.DateTimeFormatter",
+            // Declares whitelisted methods (currentTimeMillis, nanoTime): resolved, while its other static members stay unreachable.
+            "{T(java.lang.System)}                 | java.lang.System",
+            "{T(java.time.temporal.ChronoUnit)}    | java.time.temporal.ChronoUnit",
+            "{T(java.time.ZoneOffset)}             | java.time.ZoneOffset",
+            "{T(java.math.RoundingMode)}           | java.math.RoundingMode",
+            // Referenceable types: declared with a `type` entry, none of their methods is whitelisted.
+            "{T(Number)}                           | java.lang.Number",
+            "{T(CharSequence)}                     | java.lang.CharSequence",
+            "{T(java.util.HashMap)}                | java.util.HashMap",
+            "{T(java.util.ArrayList)}              | java.util.ArrayList",
+            "{T(java.util.Locale)}                 | java.util.Locale",
+            "{T(java.nio.charset.StandardCharsets)} | java.nio.charset.StandardCharsets",
+            "{T(java.util.concurrent.TimeUnit)}    | java.util.concurrent.TimeUnit",
+            "{T(java.math.MathContext)}            | java.math.MathContext",
+            "{T(java.time.LocalTime)}              | java.time.LocalTime",
+            "{T(java.time.Instant)}                | java.time.Instant",
+            "{T(java.time.OffsetTime)}             | java.time.OffsetTime",
+            "{T(java.time.Period)}                 | java.time.Period",
+            "{T(java.time.format.DecimalStyle)}    | java.time.format.DecimalStyle",
+            "{T(java.text.NumberFormat$Style)}     | java.text.NumberFormat$Style",
+        }
+    )
+    void should_resolve_whitelisted_types(String expression, Class<?> expected) {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Class> obs = engine.eval(expression, Class.class).test();
+        obs.assertResult(expected);
+    }
+
+    @Test
+    void should_resolve_type_declaring_a_whitelisted_method_from_configuration() {
+        ConfigurableEnvironment environment = new MockEnvironment()
+            .withProperty(EL_WHITELIST_MODE_KEY, "append")
+            .withProperty(EL_WHITELIST_LIST_KEY + "[0]", SandboxFixtures.STATIC_MEMBERS_WHITELIST_ENTRY);
+
+        reinitSecuredResolver(environment);
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Class> obs = engine.eval("{T(" + FIXTURES + "StaticMembers)}", Class.class).test();
+        obs.assertResult(SandboxFixtures.StaticMembers.class);
+    }
+
+    @Test
+    void should_call_whitelisted_static_method_through_property_syntax() {
+        ConfigurableEnvironment environment = new MockEnvironment()
+            .withProperty(EL_WHITELIST_MODE_KEY, "append")
+            .withProperty(EL_WHITELIST_LIST_KEY + "[0]", "method java.lang.System lineSeparator");
+
+        reinitSecuredResolver(environment);
+
+        // Read a property no negative test reads: resolved readers are cached by the property accessor shared by all evaluations.
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<String> obs = engine.eval("{T(java.lang.System).lineSeparator}", String.class).test();
+        obs.assertResult(System.lineSeparator());
+    }
+
+    @Test
+    void should_forget_constructors_of_a_previous_whitelist() {
+        reinitSecuredResolver(
+            new MockEnvironment()
+                .withProperty(EL_WHITELIST_MODE_KEY, "append")
+                .withProperty(EL_WHITELIST_LIST_KEY + "[0]", "new java.lang.IllegalStateException java.lang.String")
+        );
+        reinitSecuredResolver(null);
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Object> obs = engine.eval("{(new java.lang.IllegalStateException('x'))}", Object.class).test();
+        obs.assertError(ExpressionEvaluationException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = {
+            "{T(java.lang.Math).PI}                | 3.141592653589793",
+            "{T(java.lang.Integer).MAX_VALUE}      | 2147483647",
+            "{T(java.time.format.DateTimeFormatter).ISO_LOCAL_DATE.format(T(java.time.LocalDate).of(2026, 12, 9))} | 2026-12-09",
+            "{T(java.lang.Math).max(1,2)}          | 2",
+            "{T(java.lang.System).currentTimeMillis() > 0} | true",
+            "{T(java.time.LocalDate).of(2026, 12, 9).minus(1, T(java.time.temporal.ChronoUnit).DAYS)} | 2026-12-08",
+            "{T(java.time.ZonedDateTime).now(T(java.time.ZoneOffset).UTC).zone.id} | Z",
+            "{T(java.math.BigDecimal).valueOf(1.235).setScale(2, T(java.math.RoundingMode).HALF_UP)} | 1.24",
+            "{#bean.name}                          | gravitee",
+            "{#bean.enabled}                       | true",
+            "{#record.name}                        | gravitee",
+            "{('abc'.length)}                      | 3",
+            "{('a:b'.getBytes(T(java.nio.charset.StandardCharsets).UTF_8).length)} | 3",
+            "{T(java.time.format.DateTimeFormatter).ofPattern('MMMM', T(java.util.Locale).FRANCE).format(T(java.time.LocalDate).of(2026, 12, 9))} | décembre",
+            "{T(java.util.concurrent.TimeUnit).SECONDS} | SECONDS",
+            "{#number instanceof T(Number)}        | true",
+            "{#text instanceof T(CharSequence)}    | true",
+            "{#map instanceof T(java.util.HashMap)} | true",
+            "{#list instanceof T(java.util.ArrayList)} | true",
+            "{T(java.time.DayOfWeek).SATURDAY}     | SATURDAY",
+            "{T(java.time.LocalDate).of(2026, 12, 12).dayOfWeek == T(java.time.DayOfWeek).SATURDAY} | true",
+            "{T(java.time.Month).JANUARY}          | JANUARY",
+            "{T(java.time.format.FormatStyle).SHORT} | SHORT",
+            "{T(java.time.format.TextStyle).FULL}  | FULL",
+            "{T(java.time.format.ResolverStyle).STRICT} | STRICT",
+            "{T(java.time.temporal.ChronoField).YEAR} | YEAR",
+            "{T(java.time.temporal.ChronoUnit).DAYS} | DAYS",
+            "{('x'.concat(T(java.time.temporal.ChronoUnit).DAYS))} | xDAYS",
+            "{T(java.math.BigInteger).ONE}         | 1",
+            "{T(java.util.regex.Pattern).CASE_INSENSITIVE} | 2",
+            "{T(java.math.BigDecimal).TEN.divide(new java.math.BigDecimal('3'), T(java.math.MathContext).DECIMAL32)} | 3.333333",
+            "{T(java.time.LocalDate).of(2026, 12, 9).atTime(T(java.time.LocalTime).NOON)} | 2026-12-09T12:00",
+            "{T(java.time.Instant).EPOCH}          | 1970-01-01T00:00:00Z",
+            "{T(java.time.OffsetTime).MIN}         | 00:00+18:00",
+            "{T(java.time.Period).ZERO}            | P0D",
+            "{T(java.time.format.DecimalStyle).STANDARD.zeroDigit} | 0",
+            "{T(java.text.NumberFormat$Style).SHORT} | SHORT",
+        }
+    )
+    void should_keep_reading_properties(String expression, String expected) {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("bean", new PropertyBean("gravitee", true));
+        engine.getTemplateContext().setVariable("record", new PropertyRecord("gravitee"));
+        engine.getTemplateContext().setVariable("number", 42);
+        engine.getTemplateContext().setVariable("text", "gravitee");
+        engine.getTemplateContext().setVariable("map", new HashMap<>(Map.of("k", "v")));
+        engine.getTemplateContext().setVariable("list", new ArrayList<>(List.of("v")));
+
+        final TestObserver<String> obs = engine.eval(expression, String.class).test();
+        obs.assertResult(expected);
+    }
+
+    public static class PropertyBean {
+
+        private final String name;
+        private final boolean enabled;
+
+        PropertyBean(String name, boolean enabled) {
+            this.name = name;
+            this.enabled = enabled;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+    }
+
+    public record PropertyRecord(String name) {}
+
     @Test
     void should_ignore_unknown_whitelisted_classes_or_methods() {
         ConfigurableEnvironment environment = new MockEnvironment()
@@ -780,6 +980,140 @@ class SpelTemplateEngineTest {
         final TemplateEngine engine = TemplateEngine.templateEngine();
         final TestObserver<Object> obs = engine.eval("{(new java.lang.Thread())}", Object.class).test();
         obs.assertError(ExpressionEvaluationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "{(new " + FIXTURES + "StringConstructed('x'))}",
+            "{(new " + FIXTURES + "StringConstructed[]{'x'})[0]}",
+            "{(new " + FIXTURES + "FactoryBuilt[]{'x'})[0]}",
+            "{(new java.io.File('/tmp/x'))}",
+            "{(new java.io.File[]{'/tmp/x'})[0]}",
+            "{(new java.net.URL[]{'http://localhost'})[0]}",
+            "{(new org.springframework.context.support.ClassPathXmlApplicationContext[]{'file:/nonexistent.xml'})[0]}",
+        }
+    )
+    void should_not_instantiate_non_whitelisted_types(String expression) {
+        SandboxFixtures.StringConstructed.INSTANCES.set(0);
+        SandboxFixtures.FactoryBuilt.INSTANCES.set(0);
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Object> obs = engine.eval(expression, Object.class).test();
+
+        obs.assertError(ExpressionEvaluationException.class);
+        assertSoftly(softly -> {
+            softly.assertThat(SandboxFixtures.StringConstructed.INSTANCES).as("instances built by constructor").hasValue(0);
+            softly.assertThat(SandboxFixtures.FactoryBuilt.INSTANCES).as("instances built by factory").hasValue(0);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{(new " + FIXTURES + "StringConstructed[]{'x'})[0]}", "{(new " + FIXTURES + "FactoryBuilt[]{'x'})[0]}" })
+    void should_not_build_array_elements_of_a_referenceable_type_from_a_string(String expression) {
+        reinitSecuredResolver(
+            new MockEnvironment()
+                .withProperty(EL_WHITELIST_MODE_KEY, "append")
+                .withProperty(EL_WHITELIST_LIST_KEY + "[0]", "type " + FIXTURES + "StringConstructed")
+                .withProperty(EL_WHITELIST_LIST_KEY + "[1]", "type " + FIXTURES + "FactoryBuilt")
+        );
+        SandboxFixtures.StringConstructed.INSTANCES.set(0);
+        SandboxFixtures.FactoryBuilt.INSTANCES.set(0);
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<Object> obs = engine.eval(expression, Object.class).test();
+
+        obs.assertError(ExpressionEvaluationException.class);
+        assertSoftly(softly -> {
+            softly
+                .assertThat(engine.evalNow("{(new " + FIXTURES + "StringConstructed[1]).length}", Integer.class))
+                .as("empty array of the referenceable type")
+                .isEqualTo(1);
+            softly.assertThat(SandboxFixtures.StringConstructed.INSTANCES).as("instances built by constructor").hasValue(0);
+            softly.assertThat(SandboxFixtures.FactoryBuilt.INSTANCES).as("instances built by factory").hasValue(0);
+        });
+    }
+
+    @Test
+    void should_reject_constructor_reference_without_matching_constructor() {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final Maybe<Object> evaluation = engine.eval("{(new java.util.Base64(1))}", Object.class);
+
+        assertThat(catchThrowable(evaluation::blockingGet))
+            .as("a type without matching constructor must be refused, not fail on a null executor")
+            .isInstanceOf(ExpressionEvaluationException.class)
+            .cause()
+            .hasMessageContaining("Failed to resolve constructor");
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = {
+            "{(new String[]{'a','b'})[1]}                                | b",
+            "{(new int[]{1,2})[1]}                                       | 2",
+            "{({1,2,3})[2]}                                              | 3",
+            "{T(java.time.ZonedDateTime).now('Europe/Paris').zone.id}    | Europe/Paris",
+            "{T(java.time.LocalDateTime).now().atZone('UTC').zone.id}    | UTC",
+            "{T(java.time.ZonedDateTime).now(T(java.util.TimeZone).getTimeZone('UTC')).zone.id} | UTC",
+            "{T(java.util.Date).from(T(java.time.ZonedDateTime).now()) != null} | true",
+            "{T(java.time.LocalDateTime).of(2026, 12, 9, 10, 30).atOffset('+02:00').offset.id} | +02:00",
+            "{T(java.time.LocalDateTime).ofEpochSecond(0, 0, 'Z')}      | 1970-01-01T00:00",
+        }
+    )
+    void should_keep_building_values_from_literals(String expression, String expected) {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        final TestObserver<String> obs = engine.eval(expression, String.class).test();
+        obs.assertResult(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = { "{#value} | {k=v}", "prefix {#value} | prefix {k=v}" })
+    void should_render_any_object_as_string(String expression, String expected) {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("value", Map.of("k", "v"));
+
+        final TestObserver<String> obs = engine.eval(expression, String.class).test();
+        obs.assertResult(expected);
+    }
+
+    @Test
+    void should_render_objects_without_string_form_through_their_identity_and_arrays_through_their_elements() {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("bytes", new byte[] { 1, 2 });
+        engine.getTemplateContext().setVariable("thing", new Object());
+
+        assertSoftly(softly -> {
+            softly.assertThat(engine.evalNow("{#thing}", String.class)).as("object result").startsWith("java.lang.Object@");
+            softly
+                .assertThat(engine.evalNow("{('x'.concat(#thing))}", String.class))
+                .as("object passed as a String argument")
+                .startsWith("xjava.lang.Object@");
+            softly.assertThat(engine.evalNow("{#bytes}", String.class)).as("byte array result").isEqualTo("1,2");
+            softly
+                .assertThat(engine.evalNow("{('x'.concat(#bytes))}", String.class))
+                .as("byte array passed as a String argument")
+                .isEqualTo("x1,2");
+        });
+    }
+
+    @Test
+    void should_convert_date_times_to_local_dates() {
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        ZonedDateTime zonedDateTime = ZonedDateTime.of(2026, 12, 9, 10, 30, 0, 0, ZoneOffset.UTC);
+        engine.getTemplateContext().setVariable("zdt", zonedDateTime);
+        engine.getTemplateContext().setVariable("ldt", zonedDateTime.toLocalDateTime());
+
+        assertSoftly(softly -> {
+            softly
+                .assertThat(engine.evalNow("{#zdt}", LocalDate.class))
+                .as("ZonedDateTime to LocalDate")
+                .isEqualTo(LocalDate.of(2026, 12, 9));
+            softly
+                .assertThat(engine.evalNow("{#ldt}", LocalDate.class))
+                .as("LocalDateTime to LocalDate")
+                .isEqualTo(LocalDate.of(2026, 12, 9));
+        });
     }
 
     @Test

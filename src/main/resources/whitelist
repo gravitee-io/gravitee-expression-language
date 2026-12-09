@@ -5,12 +5,15 @@ class java.lang.Integer
 class java.lang.Double
 class java.lang.Long
 class java.math.BigDecimal
+class java.math.RoundingMode
 class java.lang.Float
 class java.lang.Short
 class java.util.Date
 class java.time.LocalDate
 class java.time.LocalDateTime
 class java.time.ZonedDateTime
+class java.time.ZoneOffset
+class java.time.temporal.ChronoUnit
 class java.time.format.DateTimeFormatter
 class java.text.Format
 class java.text.DateFormat
@@ -30,6 +33,38 @@ class io.gravitee.gateway.api.el.EvaluableSSLPrincipal
 class io.gravitee.risk.assessment.api.assessment.AssessmentResult
 class io.gravitee.risk.assessment.api.assessment.AssessmentMessageResult
 class io.gravitee.risk.assessment.api.assessment.Assessment
+
+# Allows type references (T(Type), instanceof, static fields) without allowing any method or constructor.
+type java.lang.Number
+type java.lang.CharSequence
+type java.nio.charset.Charset
+type java.nio.charset.StandardCharsets
+type java.util.Locale
+type java.util.concurrent.TimeUnit
+type java.util.Set
+type java.util.HashMap
+type java.util.LinkedHashMap
+type java.util.TreeMap
+type java.util.ArrayList
+type java.util.LinkedList
+type java.util.HashSet
+type java.util.LinkedHashSet
+type java.util.TreeSet
+type java.math.BigInteger
+type java.util.regex.Pattern
+type java.time.DayOfWeek
+type java.time.Month
+type java.time.format.FormatStyle
+type java.time.format.TextStyle
+type java.time.format.ResolverStyle
+type java.time.temporal.ChronoField
+type java.math.MathContext
+type java.time.LocalTime
+type java.time.Instant
+type java.time.OffsetTime
+type java.time.Period
+type java.time.format.DecimalStyle
+type java.text.NumberFormat$Style
 
 # Allows by method signatures
 method java.lang.Object equals java.lang.Object
