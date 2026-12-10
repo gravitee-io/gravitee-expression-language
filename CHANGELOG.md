@@ -1,3 +1,10 @@
+## [5.0.2](https://github.com/gravitee-io/gravitee-expression-language/compare/5.0.1...5.0.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **spel:** harden the expression sandbox ([9f67310](https://github.com/gravitee-io/gravitee-expression-language/commit/9f67310cbf1bd1f86dda78e2779eb25342cb356b))
+
 ## [5.0.1](https://github.com/gravitee-io/gravitee-expression-language/compare/5.0.0...5.0.1) (2026-11-04)
 
 
