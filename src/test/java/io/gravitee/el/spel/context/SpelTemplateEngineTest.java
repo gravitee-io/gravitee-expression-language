@@ -36,6 +36,8 @@ import io.gravitee.el.spel.TestDeferredFunctionHolder;
 import io.gravitee.gateway.api.Response;
 import io.gravitee.gateway.api.context.SimpleExecutionContext;
 import io.gravitee.gateway.api.http.HttpHeaders;
+import io.gravitee.gateway.api.proxy.ProxyResponse;
+import io.gravitee.gateway.reactive.api.context.http.HttpResponse;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.observers.TestObserver;
 import io.vertx.core.Vertx;
@@ -930,6 +932,49 @@ class SpelTemplateEngineTest {
 
         final TestObserver<String> obs = engine.eval(expression, String.class).test();
         obs.assertResult(expected);
+    }
+
+    @Test
+    void should_read_the_accessors_of_a_reactive_response_by_their_plain_name() {
+        final HttpResponse response = Mockito.mock(HttpResponse.class);
+        when(response.status()).thenReturn(200);
+        when(response.reason()).thenReturn("OK");
+        when(response.headers()).thenReturn(HttpHeaders.create().add("X-Header", "header-value"));
+        when(response.trailers()).thenReturn(HttpHeaders.create().add("X-Trailer", "trailer-value"));
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("upstreamResponse", response);
+
+        assertSoftly(softly -> {
+            softly.assertThat(engine.evalNow("{#upstreamResponse.status == 200}", Boolean.class)).as("status").isTrue();
+            softly.assertThat(engine.evalNow("{#upstreamResponse.reason}", String.class)).as("reason").isEqualTo("OK");
+            softly
+                .assertThat(engine.evalNow("{#upstreamResponse.headers['X-Header']}", String.class))
+                .as("headers")
+                .isEqualTo("header-value");
+            softly
+                .assertThat(engine.evalNow("{#upstreamResponse.trailers['X-Trailer']}", String.class))
+                .as("trailers")
+                .isEqualTo("trailer-value");
+        });
+    }
+
+    @Test
+    void should_read_the_accessors_of_a_proxy_response_by_their_plain_name() {
+        final ProxyResponse response = Mockito.mock(ProxyResponse.class);
+        when(response.status()).thenReturn(200);
+        when(response.headers()).thenReturn(HttpHeaders.create().add("X-Header", "header-value"));
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("upstreamResponse", response);
+
+        assertSoftly(softly -> {
+            softly.assertThat(engine.evalNow("{#upstreamResponse.status == 200}", Boolean.class)).as("status").isTrue();
+            softly
+                .assertThat(engine.evalNow("{#upstreamResponse.headers['X-Header']}", String.class))
+                .as("headers")
+                .isEqualTo("header-value");
+        });
     }
 
     public static class PropertyBean {
