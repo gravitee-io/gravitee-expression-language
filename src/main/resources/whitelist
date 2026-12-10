@@ -129,6 +129,14 @@ method io.gravitee.gateway.api.http.HttpHeaders toSingleValueMap
 
 method io.gravitee.common.util.MultiValueMap containsAllKeys java.util.Collection
 
+# Some policies bind the raw response, e.g. {#upstreamResponse.status} in the cache policy.
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseResponse status
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseResponse reason
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseResponse headers
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseResponse trailers
+method io.gravitee.gateway.api.proxy.ProxyResponse status
+method io.gravitee.gateway.api.proxy.ProxyResponse headers
+
 method io.gravitee.secrets.api.el.EvaluatedSecretsMethods get java.lang.String
 method io.gravitee.secrets.api.el.EvaluatedSecretsMethods get java.lang.String java.lang.String
 method io.gravitee.secrets.api.el.DelegatingEvaluatedSecretsMethods fromGrant java.lang.String io.gravitee.secrets.api.el.SecretFieldAccessControl
