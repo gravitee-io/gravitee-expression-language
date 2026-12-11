@@ -1,3 +1,10 @@
+## [4.6.3](https://github.com/gravitee-io/gravitee-expression-language/compare/4.6.2...4.6.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **spel:** allow reading the request accessors by their plain name ([54c27da](https://github.com/gravitee-io/gravitee-expression-language/commit/54c27daff891db91ed3bc16808f0a04a06fc3a6b))
+
 ## [4.6.2](https://github.com/gravitee-io/gravitee-expression-language/compare/4.6.1...4.6.2) (2026-12-10)
 
 
