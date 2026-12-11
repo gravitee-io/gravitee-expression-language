@@ -137,6 +137,24 @@ method io.gravitee.gateway.reactive.api.context.http.HttpBaseResponse trailers
 method io.gravitee.gateway.api.proxy.ProxyResponse status
 method io.gravitee.gateway.api.proxy.ProxyResponse headers
 
+# Some policies bind the raw request, e.g. {#request.path} in the v4 mock policy.
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest id
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest transactionId
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest uri
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest path
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest pathInfo
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest contextPath
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest parameters
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest pathParameters
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest headers
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest method
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest scheme
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest host
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest version
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest timestamp
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest remoteAddress
+method io.gravitee.gateway.reactive.api.context.http.HttpBaseRequest localAddress
+
 method io.gravitee.secrets.api.el.EvaluatedSecretsMethods get java.lang.String
 method io.gravitee.secrets.api.el.EvaluatedSecretsMethods get java.lang.String java.lang.String
 method io.gravitee.secrets.api.el.DelegatingEvaluatedSecretsMethods fromGrant java.lang.String io.gravitee.secrets.api.el.SecretFieldAccessControl

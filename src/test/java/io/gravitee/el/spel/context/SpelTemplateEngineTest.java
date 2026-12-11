@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
+import io.gravitee.common.http.HttpMethod;
+import io.gravitee.common.http.HttpVersion;
 import io.gravitee.common.util.LinkedMultiValueMap;
 import io.gravitee.common.util.MultiValueMap;
 import io.gravitee.el.TemplateContext;
@@ -37,6 +39,7 @@ import io.gravitee.gateway.api.Response;
 import io.gravitee.gateway.api.context.SimpleExecutionContext;
 import io.gravitee.gateway.api.http.HttpHeaders;
 import io.gravitee.gateway.api.proxy.ProxyResponse;
+import io.gravitee.gateway.reactive.api.context.http.HttpRequest;
 import io.gravitee.gateway.reactive.api.context.http.HttpResponse;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.observers.TestObserver;
@@ -975,6 +978,70 @@ class SpelTemplateEngineTest {
                 .as("headers")
                 .isEqualTo("header-value");
         });
+    }
+
+    @Test
+    void should_read_the_accessors_of_a_reactive_request_by_their_plain_name() {
+        final MultiValueMap<String, String> parameters = new LinkedMultiValueMap<>();
+        parameters.add("q", "query-value");
+        final MultiValueMap<String, String> pathParameters = new LinkedMultiValueMap<>();
+        pathParameters.add("id", "path-param-value");
+
+        final HttpRequest request = Mockito.mock(HttpRequest.class);
+        when(request.id()).thenReturn("request-id");
+        when(request.transactionId()).thenReturn("transaction-id");
+        when(request.uri()).thenReturn("/products/foo?q=query-value");
+        when(request.path()).thenReturn("/products/foo");
+        when(request.pathInfo()).thenReturn("/foo");
+        when(request.contextPath()).thenReturn("/products");
+        when(request.parameters()).thenReturn(parameters);
+        when(request.pathParameters()).thenReturn(pathParameters);
+        when(request.headers()).thenReturn(HttpHeaders.create().add("X-Header", "header-value"));
+        when(request.method()).thenReturn(HttpMethod.GET);
+        when(request.scheme()).thenReturn("https");
+        when(request.host()).thenReturn("api.gravitee.io");
+        when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
+        when(request.timestamp()).thenReturn(1234L);
+        when(request.remoteAddress()).thenReturn("10.0.0.1");
+        when(request.localAddress()).thenReturn("10.0.0.2");
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("request", request);
+
+        assertSoftly(softly -> {
+            softly.assertThat(engine.evalNow("{#request.id}", String.class)).as("id").isEqualTo("request-id");
+            softly.assertThat(engine.evalNow("{#request.transactionId}", String.class)).as("transactionId").isEqualTo("transaction-id");
+            softly.assertThat(engine.evalNow("{#request.uri}", String.class)).as("uri").isEqualTo("/products/foo?q=query-value");
+            softly.assertThat(engine.evalNow("{#request.path}", String.class)).as("path").isEqualTo("/products/foo");
+            softly.assertThat(engine.evalNow("{#request.pathInfo}", String.class)).as("pathInfo").isEqualTo("/foo");
+            softly.assertThat(engine.evalNow("{#request.contextPath}", String.class)).as("contextPath").isEqualTo("/products");
+            softly.assertThat(engine.evalNow("{#request.parameters['q'][0]}", String.class)).as("parameters").isEqualTo("query-value");
+            softly
+                .assertThat(engine.evalNow("{#request.pathParameters['id'][0]}", String.class))
+                .as("pathParameters")
+                .isEqualTo("path-param-value");
+            softly.assertThat(engine.evalNow("{#request.headers['X-Header']}", String.class)).as("headers").isEqualTo("header-value");
+            softly.assertThat(engine.evalNow("{#request.method}", String.class)).as("method").isEqualTo("GET");
+            softly.assertThat(engine.evalNow("{#request.scheme}", String.class)).as("scheme").isEqualTo("https");
+            softly.assertThat(engine.evalNow("{#request.host}", String.class)).as("host").isEqualTo("api.gravitee.io");
+            softly.assertThat(engine.evalNow("{#request.version}", String.class)).as("version").isEqualTo("HTTP_1_1");
+            softly.assertThat(engine.evalNow("{#request.timestamp}", Long.class)).as("timestamp").isEqualTo(1234L);
+            softly.assertThat(engine.evalNow("{#request.remoteAddress}", String.class)).as("remoteAddress").isEqualTo("10.0.0.1");
+            softly.assertThat(engine.evalNow("{#request.localAddress}", String.class)).as("localAddress").isEqualTo("10.0.0.2");
+        });
+    }
+
+    @Test
+    void should_render_the_mock_policy_content_with_a_reactive_request() {
+        final HttpRequest request = Mockito.mock(HttpRequest.class);
+        when(request.path()).thenReturn("/products/foo");
+
+        final TemplateEngine engine = TemplateEngine.templateEngine();
+        engine.getTemplateContext().setVariable("request", request);
+
+        assertThat(engine.evalNow("{\"requested_path\":\"{#request.path}\"}", String.class)).isEqualTo(
+            "{\"requested_path\":\"/products/foo\"}"
+        );
     }
 
     public static class PropertyBean {
