@@ -1,3 +1,10 @@
+## [4.6.4](https://github.com/gravitee-io/gravitee-expression-language/compare/4.6.3...4.6.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* allow Enum name and RiskBased object in the whitelist ([8272a00](https://github.com/gravitee-io/gravitee-expression-language/commit/8272a0043f0a317817c631283be591c62dae1665))
+
 ## [4.6.3](https://github.com/gravitee-io/gravitee-expression-language/compare/4.6.2...4.6.3) (2026-12-11)
 
 
